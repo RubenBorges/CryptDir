@@ -1,0 +1,22 @@
+# Build directories
+/build/
+/cmake-build-*/
+/out/
+
+# Clangd / LSP artifacts
+.cache/
+compile_commands.json
+
+# IDE / Editor folders
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Compiled binaries
+cryptdir
+folder_vault
+
+# Encrypted test artifacts
+*.enc

@@ -1,0 +1,9 @@
+CompileFlags:
+  CompilationDatabase: build
+  Add:
+    - -std=c++26
+    - -Wall
+    - -Wextra
+
+Diagnostics:
+  UnusedIncludes: Strict
