@@ -1,12 +1,14 @@
 # CryptDir
 
-A fast, lightweight C++26 command-line utility for recursively encrypting and decrypting entire directories using **AES-256-GCM** authenticated encryption and **PBKDF2-HMAC-SHA256** key derivation via OpenSSL.
+A fast, multi-threaded C++26 command-line utility for recursively encrypting and decrypting entire directories using **AES-256-GCM** authenticated encryption, **PBKDF2-HMAC-SHA256** key derivation, and optional **Zstandard (`libzstd`)** streaming compression.
 
 ## Features
 
-- **Authenticated Encryption (AES-256-GCM):** Guarantees confidentiality and tamper detection. Modified files or incorrect passwords fail authentication before any plaintext is written.
+- **Authenticated Encryption (AES-256-GCM):** Guarantees confidentiality and tamper detection. Modified files or incorrect passwords fail authentication before unverified plaintext is kept.
 - **Strong Key Derivation:** Uses PBKDF2-HMAC-SHA256 (600,000 iterations) with a unique 16-byte random salt and 12-byte IV per file.
-- **Chunked Streaming I/O:** Processes files in 64 KB chunks to maintain a minimal memory footprint (~128 KB per file) even on multi-gigabyte archives and videos.
+- **Optional Zstandard Compression (`-z` / `--compress`):** Compresses files on-the-fly before encryption while automatically skipping already-compressed formats (`.zip`, `.7z`, `.jpg`, `.mp4`, `.mkv`, `.pdf`, `.flac`, etc.).
+- **Multi-Core Parallel Processing:** Uses a `std::jthread` worker pool to encrypt and decrypt files concurrently across all available CPU cores.
+- **Chunked Streaming I/O:** Processes files in 64 KB chunks to maintain a minimal memory footprint (~192 KB per active worker) even on multi-gigabyte archives and videos.
 - **Secure Memory Cleansing:** Wipes passwords, derived keys, and plaintext buffers from RAM immediately after use via `OPENSSL_cleanse`.
 - **Hidden Terminal Password Prompting:** Disables terminal echo (`termios` / Win32 Console API) so passwords never appear in shell history or `ps` output, with double-entry confirmation during encryption.
 - **In-Place or Out-of-Place Modes:** Encrypt or decrypt into a separate destination folder, or omit the destination to safely replace files in-place.
@@ -15,7 +17,7 @@ A fast, lightweight C++26 command-line utility for recursively encrypting and de
 
 ```text
 CryptDir/
-├── CMakeLists.txt          # Root CMake configuration (C++26 + OpenSSL)
+├── CMakeLists.txt          # Root CMake configuration (C++26 + OpenSSL + libzstd)
 ├── .clangd                 # clangd LSP configuration
 ├── .gitignore              # Git ignore rules
 ├── autobuild.sh            # Automated CMake configure & build script
@@ -27,36 +29,38 @@ CryptDir/
     ├── CMakeLists.txt      # Target executable rules
     ├── folder_crypto.hpp   # Public encryption/decryption declarations
     ├── main.cpp            # CLI argument parsing and hidden password prompt
-    ├── encrypt_folder.cpp  # Recursive AES-256-GCM folder encryption
-    └── decrypt_folder.cpp  # Recursive AES-256-GCM folder decryption
+    ├── encrypt_folder.cpp  # Parallel AES-256-GCM + Zstd folder encryption
+    └── decrypt_folder.cpp  # Parallel AES-256-GCM + Zstd folder decryption
 ```
 
 ## Prerequisites
 
 Ensure the following tools and libraries are installed on your system:
 
-- **C++26-capable compiler:** GCC 14+ or Clang 18+ (with `<print>` and `std::span` support)
+- **C++26-capable compiler:** GCC 14+ or Clang 18+ (with `<print>`, `<thread>`, and `std::span` support)
 - **CMake:** 3.28 or newer
 - **Build tool:** Ninja (recommended) or GNU Make
+- **pkg-config / pkgconf:** Used by CMake to locate `libzstd`
 - **OpenSSL:** Development headers and libraries
+- **Zstandard (`libzstd`):** Development headers and libraries
 
 ### Installing Dependencies
 
 - **Arch Linux:**
   ```bash
-  sudo pacman -S base-devel cmake ninja openssl
+  sudo pacman -S base-devel cmake ninja pkgconf openssl zstd
   ```
 - **Debian / Ubuntu:**
   ```bash
-  sudo apt update && sudo apt install build-essential cmake ninja-build libssl-dev
+  sudo apt update && sudo apt install build-essential cmake ninja-build pkg-config libssl-dev libzstd-dev
   ```
 - **Fedora:**
   ```bash
-  sudo dnf install gcc-c++ cmake ninja-build openssl-devel
+  sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config openssl-devel libzstd-devel
   ```
 - **macOS (Homebrew):**
   ```bash
-  brew install cmake ninja openssl@3
+  brew install cmake ninja pkgconf openssl@3 zstd
   ```
 
 ## Building from Source
@@ -64,7 +68,7 @@ Ensure the following tools and libraries are installed on your system:
 First, clone the repository and make the helper scripts executable:
 
 ```bash
-git clone https://github.com/RubenBorges/CryptDir.git CryptDir
+git clone <your-repo-url> CryptDir
 cd CryptDir
 chmod +x autobuild.sh install.sh clean.sh
 ```
@@ -141,7 +145,7 @@ To remove the `build/` directory, `.cache/`, and `compile_commands.json`:
 ## Usage
 
 ```text
-cryptdir <mode> <source_folder> [dest_folder]
+cryptdir <mode> [options] <source_folder> [dest_folder]
 ```
 *(If not installed globally, run `./build/src/cryptdir` instead.)*
 
@@ -153,21 +157,27 @@ cryptdir <mode> <source_folder> [dest_folder]
 | `-d`, `-D`, `--decrypt` | Decrypt all `.enc` files in `<source_folder>` and restore originals |
 | `-h`, `-H`, `--help` | Display usage help |
 
+### Options
+
+| Flag | Description |
+| :--- | :--- |
+| `-z`, `-Z`, `--compress` | Compress files with Zstandard before encrypting (automatically skips already-compressed extensions) |
+
 ### Examples
 
-**Encrypt to a separate backup folder:**
+**Encrypt to a separate backup folder with Zstandard compression:**
 ```bash
-cryptdir -e ./my_docs ./encrypted_backup
+cryptdir -e -z ./my_docs ./encrypted_backup
 ```
 
-**Decrypt from a backup folder:**
+**Decrypt from a backup folder (automatically detects compressed vs. uncompressed files):**
 ```bash
 cryptdir -d ./encrypted_backup ./restored_docs
 ```
 
 **Encrypt in-place (safely replaces original files with `.enc` after writing):**
 ```bash
-cryptdir -e ./my_docs
+cryptdir -e -z ./my_docs
 ```
 
 **Decrypt in-place (restores original files and removes `.enc` after tag verification):**
@@ -177,11 +187,13 @@ cryptdir -d ./my_docs
 
 ## File Format Layout
 
-Each `.enc` file stores its cryptographic metadata in a 44-byte header followed by the ciphertext:
+Each `.enc` file stores its cryptographic and compression metadata in a **45-byte header** followed by the ciphertext:
 
 ```text
-[ 16-byte Salt ] [ 12-byte IV ] [ 16-byte GCM Auth Tag ] [ Variable-Length Ciphertext ]
+[ 16-byte Salt ] [ 12-byte IV ] [ 16-byte GCM Auth Tag ] [ 1-byte Flags ] [ Variable-Length Ciphertext ]
 ```
+
+- **Flags (`1 byte`):** `0x00` = uncompressed raw data, `0x01` = Zstandard-compressed stream. Authenticated via AES-GCM Additional Authenticated Data (AAD) so header tampering is detected during decryption.
 
 ## License
 

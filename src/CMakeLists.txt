@@ -13,6 +13,7 @@ target_link_libraries(cryptdir
     PRIVATE
         OpenSSL::SSL
         OpenSSL::Crypto
+        PkgConfig::ZSTD
 )
 
 target_compile_options(cryptdir

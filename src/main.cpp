@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <exception>
 #include <iostream>
@@ -22,7 +23,6 @@
 
 namespace {
 
-// RAII guard to wipe std::string contents via OPENSSL_cleanse on scope exit
 struct StringCleaner {
     std::string& str;
     ~StringCleaner() {
@@ -82,6 +82,15 @@ std::string to_lower(std::string_view sv) {
     return result;
 }
 
+std::size_t parse_thread_count(std::string_view val) {
+    std::size_t count = 0;
+    auto [ptr, ec] = std::from_chars(val.data(), val.data() + val.size(), count);
+    if (ec != std::errc{} || ptr != val.data() + val.size() || count == 0) {
+        throw std::invalid_argument("Invalid thread count '" + std::string(val) + "'. Must be a positive integer.");
+    }
+    return count;
+}
+
 std::string prompt_password(std::string_view prompt_text) {
     std::print("{}", prompt_text);
     std::fflush(stdout);
@@ -105,11 +114,15 @@ enum class Mode {
 };
 
 void print_usage(std::string_view program_name) {
-    std::println(stderr, "Usage: {} <mode> <source_folder> [dest_folder]", program_name);
+    std::println(stderr, "Usage: {} <mode> [options] <source_folder> [dest_folder]", program_name);
     std::println(stderr, "\nModes:");
-    std::println(stderr, "  -e, -E, --encrypt    Encrypt all files in source_folder");
-    std::println(stderr, "  -d, -D, --decrypt    Decrypt all .enc files in source_folder");
-    std::println(stderr, "  -h, -H, --help       Show this help message");
+    std::println(stderr, "  -e, -E, --encrypt       Encrypt all files in source_folder");
+    std::println(stderr, "  -d, -D, --decrypt       Decrypt all .enc files in source_folder");
+    std::println(stderr, "  -h, -H, --help          Show this help message");
+    std::println(stderr, "\nOptions:");
+    std::println(stderr, "  -z, -Z, --compress      Compress files with Zstandard before encrypting");
+    std::println(stderr, "                          (automatically skips already-compressed media/archives)");
+    std::println(stderr, "  -j, --threads <N>       Cap worker threads to N (default: all CPU cores)");
     std::println(stderr, "\nNotes:");
     std::println(stderr, "  If [dest_folder] is omitted or matches <source_folder>, files are");
     std::println(stderr, "  encrypted/decrypted in-place.");
@@ -119,29 +132,51 @@ void print_usage(std::string_view program_name) {
 
 int main(int argc, char* argv[]) {
     Mode mode = Mode::None;
+    bool compress = false;
+    std::size_t num_threads = 0; // 0 = auto-detect all CPU cores
     std::vector<std::string_view> positional_args;
 
-    for (int i = 1; i < argc; ++i) {
-        std::string arg_lower = to_lower(argv[i]);
+    try {
+        for (int i = 1; i < argc; ++i) {
+            std::string_view arg = argv[i];
+            std::string arg_lower = to_lower(arg);
 
-        if (arg_lower == "-h" || arg_lower == "--help" || arg_lower == "help") {
-            print_usage(argv[0]);
-            return 0;
-        } else if (arg_lower == "-e" || arg_lower == "--encrypt") {
-            if (mode == Mode::Decrypt) {
-                std::println(stderr, "Error: Cannot specify both encrypt and decrypt flags.");
-                return 1;
+            if (arg_lower == "-h" || arg_lower == "--help" || arg_lower == "help") {
+                print_usage(argv[0]);
+                return 0;
+            } else if (arg_lower == "-e" || arg_lower == "--encrypt") {
+                if (mode == Mode::Decrypt) {
+                    std::println(stderr, "Error: Cannot specify both encrypt and decrypt flags.");
+                    return 1;
+                }
+                mode = Mode::Encrypt;
+            } else if (arg_lower == "-d" || arg_lower == "--decrypt") {
+                if (mode == Mode::Encrypt) {
+                    std::println(stderr, "Error: Cannot specify both encrypt and decrypt flags.");
+                    return 1;
+                }
+                mode = Mode::Decrypt;
+            } else if (arg_lower == "-z" || arg_lower == "--compress") {
+                compress = true;
+            } else if (arg_lower == "-j" || arg_lower == "--threads" || arg_lower == "--jobs") {
+                if (i + 1 >= argc) {
+                    std::println(stderr, "Error: {} requires a positive integer.", arg);
+                    return 1;
+                }
+                num_threads = parse_thread_count(argv[++i]);
+            } else if (arg_lower.starts_with("-j") && arg.size() > 2) {
+                num_threads = parse_thread_count(arg.substr(2));
+            } else if (arg_lower.starts_with("--threads=")) {
+                num_threads = parse_thread_count(arg.substr(10));
+            } else if (arg_lower.starts_with("--jobs=")) {
+                num_threads = parse_thread_count(arg.substr(7));
+            } else {
+                positional_args.push_back(arg);
             }
-            mode = Mode::Encrypt;
-        } else if (arg_lower == "-d" || arg_lower == "--decrypt") {
-            if (mode == Mode::Encrypt) {
-                std::println(stderr, "Error: Cannot specify both encrypt and decrypt flags.");
-                return 1;
-            }
-            mode = Mode::Decrypt;
-        } else {
-            positional_args.push_back(argv[i]);
         }
+    } catch (const std::exception& e) {
+        std::println(stderr, "Error: {}", e.what());
+        return 1;
     }
 
     if (mode == Mode::None) {
@@ -177,10 +212,10 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
 
-            encrypt_folder(source_dir, dest_dir, password);
+            encrypt_folder(source_dir, dest_dir, password, compress, num_threads);
             std::println("Folder encryption completed successfully.");
         } else {
-            decrypt_folder(source_dir, dest_dir, password);
+            decrypt_folder(source_dir, dest_dir, password, num_threads);
             std::println("Folder decryption completed successfully.");
         }
     } catch (const std::exception& e) {
