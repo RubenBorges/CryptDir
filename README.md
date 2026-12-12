@@ -7,7 +7,7 @@ A fast, multi-threaded C++26 command-line utility for recursively encrypting and
 - **Authenticated Encryption (AES-256-GCM):** Guarantees confidentiality and tamper detection. Modified files or incorrect passwords fail authentication before unverified plaintext is kept.
 - **Strong Key Derivation:** Uses PBKDF2-HMAC-SHA256 (600,000 iterations) with a unique 16-byte random salt and 12-byte IV per file.
 - **Optional Zstandard Compression (`-z` / `--compress`):** Compresses files on-the-fly before encryption while automatically skipping already-compressed formats (`.zip`, `.7z`, `.jpg`, `.mp4`, `.mkv`, `.pdf`, `.flac`, etc.).
-- **Multi-Core Parallel Processing:** Uses a `std::jthread` worker pool to encrypt and decrypt files concurrently across all available CPU cores.
+- **Multi-Core Parallel Processing (`-j` / `--threads`):** Uses a `std::jthread` worker pool to encrypt and decrypt files concurrently across all available CPU cores, or caps thread count manually for background jobs.
 - **Chunked Streaming I/O:** Processes files in 64 KB chunks to maintain a minimal memory footprint (~192 KB per active worker) even on multi-gigabyte archives and videos.
 - **Secure Memory Cleansing:** Wipes passwords, derived keys, and plaintext buffers from RAM immediately after use via `OPENSSL_cleanse`.
 - **Hidden Terminal Password Prompting:** Disables terminal echo (`termios` / Win32 Console API) so passwords never appear in shell history or `ps` output, with double-entry confirmation during encryption.
@@ -16,7 +16,7 @@ A fast, multi-threaded C++26 command-line utility for recursively encrypting and
 ## Project Structure
 
 ```text
-CryptDir/
+cryptdir/
 ├── CMakeLists.txt          # Root CMake configuration (C++26 + OpenSSL + libzstd)
 ├── .clangd                 # clangd LSP configuration
 ├── .gitignore              # Git ignore rules
@@ -68,8 +68,8 @@ Ensure the following tools and libraries are installed on your system:
 First, clone the repository and make the helper scripts executable:
 
 ```bash
-git clone <your-repo-url> CryptDir
-cd CryptDir
+git clone <your-repo-url> cryptdir
+cd cryptdir
 chmod +x autobuild.sh install.sh clean.sh
 ```
 
@@ -162,6 +162,7 @@ cryptdir <mode> [options] <source_folder> [dest_folder]
 | Flag | Description |
 | :--- | :--- |
 | `-z`, `-Z`, `--compress` | Compress files with Zstandard before encrypting (automatically skips already-compressed extensions) |
+| `-j <N>`, `--threads <N>`, `--jobs <N>` | Cap worker threads to `N` (also supports `-j<N>`, `--threads=<N>`, and `--jobs=<N>`; defaults to all CPU cores) |
 
 ### Examples
 
@@ -175,14 +176,14 @@ cryptdir -e -z ./my_docs ./encrypted_backup
 cryptdir -d ./encrypted_backup ./restored_docs
 ```
 
-**Encrypt in-place (safely replaces original files with `.enc` after writing):**
+**Encrypt in-place using at most 2 worker threads:**
 ```bash
-cryptdir -e -z ./my_docs
+cryptdir -e -z -j 2 ./my_docs
 ```
 
-**Decrypt in-place (restores original files and removes `.enc` after tag verification):**
+**Decrypt in-place with a thread cap:**
 ```bash
-cryptdir -d ./my_docs
+cryptdir -d --threads=2 ./my_docs
 ```
 
 ## File Format Layout
