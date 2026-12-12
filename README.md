@@ -64,7 +64,7 @@ Ensure the following tools and libraries are installed on your system:
 First, clone the repository and make the helper scripts executable:
 
 ```bash
-git clone <your-repo-url> CryptDir
+git clone https://github.com/RubenBorges/CryptDir.git CryptDir
 cd CryptDir
 chmod +x autobuild.sh install.sh clean.sh
 ```
