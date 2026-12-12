@@ -6,6 +6,8 @@ A fast, lightweight C++26 command-line utility for recursively encrypting and de
 
 - **Authenticated Encryption (AES-256-GCM):** Guarantees confidentiality and tamper detection. Modified files or incorrect passwords fail authentication before any plaintext is written.
 - **Strong Key Derivation:** Uses PBKDF2-HMAC-SHA256 (600,000 iterations) with a unique 16-byte random salt and 12-byte IV per file.
+- **Chunked Streaming I/O:** Processes files in 64 KB chunks to maintain a minimal memory footprint (~128 KB per file) even on multi-gigabyte archives and videos.
+- **Secure Memory Cleansing:** Wipes passwords, derived keys, and plaintext buffers from RAM immediately after use via `OPENSSL_cleanse`.
 - **Hidden Terminal Password Prompting:** Disables terminal echo (`termios` / Win32 Console API) so passwords never appear in shell history or `ps` output, with double-entry confirmation during encryption.
 - **In-Place or Out-of-Place Modes:** Encrypt or decrypt into a separate destination folder, or omit the destination to safely replace files in-place.
 
@@ -19,6 +21,7 @@ CryptDir/
 ├── autobuild.sh            # Automated CMake configure & build script
 ├── install.sh              # User/system installation & uninstallation script
 ├── clean.sh                # Build and cache cleanup script
+├── LICENSE                 # MIT License
 ├── README.md               # Project documentation
 └── src/
     ├── CMakeLists.txt      # Target executable rules
@@ -92,7 +95,7 @@ cmake --build build --parallel
 
 ## Installation
 
-Use `install.sh` to install `cryptdir` into your `PATH` (it will automatically build the `Release` binary first if not already built):
+Use `install.sh` to install `cryptdir` into your `PATH` (it will automatically build the `Release` binary first if not already compiled):
 
 ```bash
 # Install for the current user (~/.local/bin/cryptdir) — no sudo required
@@ -101,21 +104,30 @@ Use `install.sh` to install `cryptdir` into your `PATH` (it will automatically b
 # Install system-wide (/usr/local/bin/cryptdir) — prompts for sudo if needed
 ./install.sh --system
 
-# Install to a custom directory (<dir>/bin/cryptdir)
-./install.sh --prefix /custom/path
+# Install directly into a specific binary directory (e.g., ~/HomeBin/cryptdir)
+./install.sh --dir ~/HomeBin
+./install.sh -d ~/HomeBin
+
+# Install using a standard Unix prefix (<prefix>/bin/cryptdir)
+./install.sh --prefix /opt/cryptdir
 
 # Force a fresh Release rebuild before installing
 ./install.sh --rebuild
 ```
 
+Run `./install.sh --help` to view all installation flags.
+
 ### Uninstalling
 
 ```bash
-# Remove from ~/.local/bin
+# Remove from default (~/.local/bin/cryptdir)
 ./install.sh --uninstall
 
-# Remove from /usr/local/bin
+# Remove from system-wide (/usr/local/bin/cryptdir)
 ./install.sh --system --uninstall
+
+# Remove from a custom directory
+./install.sh --uninstall --dir ~/HomeBin
 ```
 
 ## Cleaning Build Artifacts
@@ -170,3 +182,7 @@ Each `.enc` file stores its cryptographic metadata in a 44-byte header followed 
 ```text
 [ 16-byte Salt ] [ 12-byte IV ] [ 16-byte GCM Auth Tag ] [ Variable-Length Ciphertext ]
 ```
+
+## License
+
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
